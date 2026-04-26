@@ -1,0 +1,2531 @@
+import { useState, useEffect, useMemo, useRef, type ReactNode } from "react";
+
+type Category = "spirit" | "grind" | "body" | "mind";
+
+type Task = {
+  id: string;
+  label: string;
+  points: number;
+  emoji: string;
+  category: Category;
+  custom?: boolean;
+};
+
+type ShopItem = {
+  id: string;
+  label: string;
+  cost: number;
+  emoji: string;
+};
+
+type Purchase = ShopItem & { ts: number };
+
+type DayRecord = {
+  date: string; // YYYY-MM-DD
+  completed: string[]; // task ids
+};
+
+type AppState = {
+  balance: number;
+  totalEarned: number;
+  checked: Record<string, boolean>;
+  purchases: Purchase[];
+  customTasks: Task[];
+  customShopItems: ShopItem[];
+  history: DayRecord[];
+  unlockedAchievements: string[];
+};
+
+type Achievement = {
+  id: string;
+  emoji: string;
+  title: string;
+  desc: string;
+  check: (s: DerivedStats) => boolean;
+};
+
+type DerivedStats = {
+  totalEarned: number;
+  totalSpent: number;
+  prayerStreak: number;
+  perfectDays: number;
+  totalQuestsCompleted: number;
+  purchasesCount: number;
+  customTasksCount: number;
+  level: number;
+};
+
+const ACHIEVEMENTS: Achievement[] = [
+  {
+    id: "first_quest",
+    emoji: "🎯",
+    title: "First Step",
+    desc: "Complete your first quest",
+    check: (s) => s.totalEarned > 0,
+  },
+  {
+    id: "first_purchase",
+    emoji: "🛍",
+    title: "Treat Yourself",
+    desc: "Make your first purchase",
+    check: (s) => s.purchasesCount >= 1,
+  },
+  {
+    id: "first_perfect",
+    emoji: "🏆",
+    title: "Perfect Day",
+    desc: "Complete every quest in a day",
+    check: (s) => s.perfectDays >= 1,
+  },
+  {
+    id: "streak_3",
+    emoji: "🔥",
+    title: "On Fire",
+    desc: "3-day prayer streak",
+    check: (s) => s.prayerStreak >= 3,
+  },
+  {
+    id: "streak_7",
+    emoji: "🌟",
+    title: "Week Warrior",
+    desc: "7-day prayer streak",
+    check: (s) => s.prayerStreak >= 7,
+  },
+  {
+    id: "streak_30",
+    emoji: "👑",
+    title: "Devoted",
+    desc: "30-day prayer streak",
+    check: (s) => s.prayerStreak >= 30,
+  },
+  {
+    id: "earned_500",
+    emoji: "💰",
+    title: "Earner",
+    desc: "Earn 500 points all-time",
+    check: (s) => s.totalEarned >= 500,
+  },
+  {
+    id: "earned_2000",
+    emoji: "💎",
+    title: "High Roller",
+    desc: "Earn 2000 points all-time",
+    check: (s) => s.totalEarned >= 2000,
+  },
+  {
+    id: "spent_500",
+    emoji: "💸",
+    title: "Big Spender",
+    desc: "Spend 500 points total",
+    check: (s) => s.totalSpent >= 500,
+  },
+  {
+    id: "perfect_5",
+    emoji: "⭐",
+    title: "Consistent",
+    desc: "5 perfect days",
+    check: (s) => s.perfectDays >= 5,
+  },
+  {
+    id: "quests_50",
+    emoji: "⚔️",
+    title: "Adventurer",
+    desc: "Complete 50 quests total",
+    check: (s) => s.totalQuestsCompleted >= 50,
+  },
+  {
+    id: "quests_200",
+    emoji: "🛡",
+    title: "Veteran",
+    desc: "Complete 200 quests total",
+    check: (s) => s.totalQuestsCompleted >= 200,
+  },
+  {
+    id: "custom_3",
+    emoji: "🧩",
+    title: "Architect",
+    desc: "Create 3 custom quests",
+    check: (s) => s.customTasksCount >= 3,
+  },
+  {
+    id: "level_5",
+    emoji: "🥉",
+    title: "Apprentice",
+    desc: "Reach Level 5",
+    check: (s) => s.level >= 5,
+  },
+  {
+    id: "level_10",
+    emoji: "🥈",
+    title: "Journeyman",
+    desc: "Reach Level 10",
+    check: (s) => s.level >= 10,
+  },
+  {
+    id: "level_20",
+    emoji: "🥇",
+    title: "Master",
+    desc: "Reach Level 20",
+    check: (s) => s.level >= 20,
+  },
+];
+
+const DEFAULT_TASKS: Task[] = [
+  {
+    id: "fajr",
+    label: "Fajr Prayer",
+    points: 30,
+    emoji: "🌅",
+    category: "spirit",
+  },
+  {
+    id: "dhuhr",
+    label: "Dhuhr Prayer",
+    points: 20,
+    emoji: "☀️",
+    category: "spirit",
+  },
+  {
+    id: "asr",
+    label: "Asr Prayer",
+    points: 20,
+    emoji: "🕌",
+    category: "spirit",
+  },
+  {
+    id: "maghrib",
+    label: "Maghrib Prayer",
+    points: 25,
+    emoji: "🌇",
+    category: "spirit",
+  },
+  {
+    id: "isha",
+    label: "Isha Prayer",
+    points: 25,
+    emoji: "🌙",
+    category: "spirit",
+  },
+  {
+    id: "study1h",
+    label: "Study 1 Hour",
+    points: 40,
+    emoji: "📚",
+    category: "grind",
+  },
+  {
+    id: "study2h",
+    label: "Study 2 Hours",
+    points: 80,
+    emoji: "📖",
+    category: "grind",
+  },
+  {
+    id: "workout",
+    label: "Workout",
+    points: 35,
+    emoji: "💪",
+    category: "body",
+  },
+  {
+    id: "read",
+    label: "Read 30 min",
+    points: 20,
+    emoji: "📕",
+    category: "grind",
+  },
+  {
+    id: "journal",
+    label: "Journal Entry",
+    points: 15,
+    emoji: "✍️",
+    category: "mind",
+  },
+  {
+    id: "noscroll",
+    label: "No Mindless Scrolling",
+    points: 25,
+    emoji: "🚫",
+    category: "mind",
+  },
+  {
+    id: "sleep",
+    label: "Sleep Before Midnight",
+    points: 20,
+    emoji: "😴",
+    category: "body",
+  },
+];
+
+const PRAYER_IDS = ["fajr", "dhuhr", "asr", "maghrib", "isha"];
+
+const SHOP: ShopItem[] = [
+  { id: "game30", label: "30 min Gaming", cost: 30, emoji: "🎮" },
+  { id: "game60", label: "1 hr Gaming", cost: 55, emoji: "🕹️" },
+  { id: "yt30", label: "30 min YouTube", cost: 20, emoji: "📺" },
+  { id: "yt60", label: "1 hr YouTube", cost: 35, emoji: "🎬" },
+  { id: "snack", label: "Treat Yourself (Snack)", cost: 25, emoji: "🍫" },
+  { id: "nap", label: "Guilt-Free Nap", cost: 40, emoji: "🛌" },
+  { id: "social", label: "1 hr Social Media", cost: 45, emoji: "📱" },
+  { id: "movie", label: "Watch a Movie", cost: 80, emoji: "🍿" },
+  { id: "cheatday", label: "Cheat Day (Diet)", cost: 120, emoji: "🍔" },
+  { id: "dayoff", label: "Full Rest Day", cost: 200, emoji: "🏖️" },
+];
+
+const CATEGORY_COLORS: Record<Category, string> = {
+  spirit: "#a78bfa",
+  grind: "#34d399",
+  body: "#f59e0b",
+  mind: "#60a5fa",
+};
+
+const CATEGORY_LABELS: Record<Category, string> = {
+  spirit: "✨ Spiritual",
+  grind: "⚡ Grind",
+  body: "💪 Body",
+  mind: "🧠 Mind",
+};
+
+const STORAGE_KEY = "gamified_life_v1";
+const SOUND_KEY = "gamified_life_sound_v1";
+
+let audioCtx: AudioContext | null = null;
+function getAudioCtx(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  try {
+    if (!audioCtx) {
+      const Ctor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      audioCtx = new Ctor();
+    }
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    return audioCtx;
+  } catch {
+    return null;
+  }
+}
+
+function playTone(
+  freq: number,
+  duration: number,
+  type: OscillatorType = "sine",
+  volume = 0.12,
+  startOffset = 0,
+) {
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  const now = ctx.currentTime + startOffset;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+  gain.gain.setValueAtTime(0, now);
+  gain.gain.linearRampToValueAtTime(volume, now + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + duration);
+}
+
+function vibrate(pattern: number | number[]) {
+  if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+    try {
+      navigator.vibrate(pattern);
+    } catch {}
+  }
+}
+
+const SFX = {
+  check: () => {
+    playTone(880, 0.12, "triangle", 0.15);
+    playTone(1320, 0.12, "triangle", 0.1, 0.04);
+    vibrate(15);
+  },
+  uncheck: () => {
+    playTone(440, 0.08, "sine", 0.08);
+  },
+  buy: () => {
+    playTone(660, 0.08, "triangle", 0.14);
+    playTone(880, 0.08, "triangle", 0.14, 0.08);
+    playTone(1175, 0.18, "triangle", 0.14, 0.16);
+    vibrate([20, 30, 20]);
+  },
+  deny: () => {
+    playTone(180, 0.18, "sawtooth", 0.1);
+    vibrate([40, 40, 40]);
+  },
+  perfect: () => {
+    playTone(523, 0.15, "triangle", 0.16);
+    playTone(659, 0.15, "triangle", 0.16, 0.12);
+    playTone(784, 0.18, "triangle", 0.16, 0.24);
+    playTone(1047, 0.4, "triangle", 0.18, 0.36);
+    vibrate([30, 40, 30, 40, 80]);
+  },
+  achievement: () => {
+    playTone(587, 0.12, "triangle", 0.15);
+    playTone(740, 0.12, "triangle", 0.15, 0.1);
+    playTone(880, 0.12, "triangle", 0.15, 0.2);
+    playTone(1175, 0.35, "triangle", 0.18, 0.3);
+    vibrate([25, 30, 25, 30, 60]);
+  },
+};
+
+function todayKey(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function load(): AppState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AppState>;
+      return {
+        balance: parsed.balance ?? 0,
+        totalEarned: parsed.totalEarned ?? 0,
+        checked: parsed.checked ?? {},
+        purchases: parsed.purchases ?? [],
+        customTasks: parsed.customTasks ?? [],
+        customShopItems: parsed.customShopItems ?? [],
+        history: parsed.history ?? [],
+        unlockedAchievements: parsed.unlockedAchievements ?? [],
+      };
+    }
+  } catch {}
+  return {
+    balance: 0,
+    totalEarned: 0,
+    checked: {},
+    purchases: [],
+    customTasks: [],
+    customShopItems: [],
+    history: [],
+    unlockedAchievements: [],
+  };
+}
+
+function save(state: AppState) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+function calcPrayerStreak(history: DayRecord[]): number {
+  let streak = 0;
+  for (const rec of history) {
+    const allPrayers = PRAYER_IDS.every((id) => rec.completed.includes(id));
+    if (!allPrayers) break;
+    streak++;
+  }
+  return streak;
+}
+
+const PERFECT_DAY_BONUS = 50;
+
+function calcLevel(xp: number): {
+  level: number;
+  intoLevel: number;
+  needed: number;
+  totalForLevel: number;
+} {
+  let level = 1;
+  let cumulative = 0;
+  let needed = 100;
+  while (xp >= cumulative + needed) {
+    cumulative += needed;
+    level++;
+    needed = 100 + (level - 1) * 50;
+  }
+  return {
+    level,
+    intoLevel: xp - cumulative,
+    needed,
+    totalForLevel: cumulative,
+  };
+}
+
+type Tab = "tasks" | "shop" | "awards" | "log";
+type ShopFlash = { id: string; type: "buy" | "deny" } | null;
+
+const EMOJI_CHOICES = [
+  "🏃",
+  "🚴",
+  "🧘",
+  "🥗",
+  "💧",
+  "🎨",
+  "🎵",
+  "📝",
+  "🧹",
+  "🍳",
+  "☕",
+  "🌱",
+  "🐕",
+  "📞",
+  "💼",
+  "🎯",
+  "⏰",
+  "🛁",
+  "🪥",
+  "🦷",
+];
+
+function SwipeableRow({
+  enabled = true,
+  onDelete,
+  children,
+}: {
+  enabled?: boolean;
+  onDelete: () => void;
+  children: ReactNode;
+}) {
+  const [offset, setOffset] = useState(0);
+  const [isOpen, setIsOpen] = useState(false);
+  const startX = useRef(0);
+  const startY = useRef(0);
+  const wasOpen = useRef(false);
+  const dragging = useRef(false);
+  const moved = useRef(false);
+  const direction = useRef<null | "x" | "y">(null);
+  const REVEAL = 84;
+  const THRESHOLD = 36;
+
+  if (!enabled) return <>{children}</>;
+
+  function start(x: number, y: number) {
+    startX.current = x;
+    startY.current = y;
+    wasOpen.current = isOpen;
+    dragging.current = true;
+    moved.current = false;
+    direction.current = null;
+  }
+
+  function move(x: number, y: number) {
+    if (!dragging.current) return;
+    const dx = x - startX.current;
+    const dy = y - startY.current;
+    if (direction.current === null) {
+      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+        direction.current = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+      } else {
+        return;
+      }
+    }
+    if (direction.current !== "x") return;
+    moved.current = true;
+    const base = wasOpen.current ? -REVEAL : 0;
+    let next = base + dx;
+    if (next > 0) next = 0;
+    if (next < -REVEAL - 24) next = -REVEAL - 24;
+    setOffset(next);
+  }
+
+  function end() {
+    if (!dragging.current) return;
+    dragging.current = false;
+    if (direction.current !== "x") {
+      direction.current = null;
+      return;
+    }
+    direction.current = null;
+    if (offset < -THRESHOLD) {
+      setOffset(-REVEAL);
+      setIsOpen(true);
+    } else {
+      setOffset(0);
+      setIsOpen(false);
+    }
+  }
+
+  function handleClickCapture(e: React.MouseEvent) {
+    if (moved.current || isOpen) {
+      e.stopPropagation();
+      e.preventDefault();
+      if (isOpen) {
+        setOffset(0);
+        setIsOpen(false);
+      }
+      moved.current = false;
+    }
+  }
+
+  return (
+    <div
+      style={{
+        position: "relative",
+        borderRadius: 12,
+        overflow: "hidden",
+      }}
+    >
+      {(offset < 0 || isOpen) && (
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete();
+          }}
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            width: REVEAL,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "linear-gradient(135deg, #ef4444, #b91c1c)",
+            color: "white",
+            fontWeight: 800,
+            fontSize: 12,
+            letterSpacing: 1.5,
+            cursor: "pointer",
+            userSelect: "none",
+          }}
+        >
+          🗑 DELETE
+        </div>
+      )}
+      <div
+        style={{
+          transform: `translateX(${offset}px)`,
+          transition: dragging.current
+            ? "none"
+            : "transform 0.25s cubic-bezier(.4,0,.2,1)",
+          touchAction: "pan-y",
+        }}
+        onTouchStart={(e) => start(e.touches[0].clientX, e.touches[0].clientY)}
+        onTouchMove={(e) => move(e.touches[0].clientX, e.touches[0].clientY)}
+        onTouchEnd={end}
+        onTouchCancel={end}
+        onMouseDown={(e) => start(e.clientX, e.clientY)}
+        onMouseMove={(e) => {
+          if (e.buttons & 1) move(e.clientX, e.clientY);
+        }}
+        onMouseUp={end}
+        onMouseLeave={end}
+        onClickCapture={handleClickCapture}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const [state, setState] = useState<AppState>(load);
+  const [tab, setTab] = useState<Tab>("tasks");
+  const [flash, setFlash] = useState<string | null>(null);
+  const [resetConfirm, setResetConfirm] = useState(false);
+  const [shopFlash, setShopFlash] = useState<ShopFlash>(null);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newLabel, setNewLabel] = useState("");
+  const [newPoints, setNewPoints] = useState("25");
+  const [newCategory, setNewCategory] = useState<Category>("body");
+  const [newEmoji, setNewEmoji] = useState("🏃");
+  const [showAddShop, setShowAddShop] = useState(false);
+  const [newShopLabel, setNewShopLabel] = useState("");
+  const [newShopCost, setNewShopCost] = useState("30");
+  const [newShopEmoji, setNewShopEmoji] = useState("🎁");
+  const [perfectFlash, setPerfectFlash] = useState(false);
+  const [achievementToast, setAchievementToast] = useState<Achievement | null>(
+    null,
+  );
+  const [levelUpToast, setLevelUpToast] = useState<number | null>(null);
+  const prevLevelRef = useRef<number | null>(null);
+  const [soundOn, setSoundOn] = useState<boolean>(() => {
+    try {
+      const v = localStorage.getItem(SOUND_KEY);
+      return v === null ? true : v === "1";
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SOUND_KEY, soundOn ? "1" : "0");
+    } catch {}
+  }, [soundOn]);
+
+  function fx(name: keyof typeof SFX) {
+    if (!soundOn) return;
+    SFX[name]();
+  }
+
+  useEffect(() => {
+    save(state);
+  }, [state]);
+
+  const {
+    balance,
+    totalEarned,
+    checked,
+    purchases,
+    customTasks,
+    customShopItems,
+    history,
+  } = state;
+
+  const allTasks = useMemo(
+    () => [...DEFAULT_TASKS, ...customTasks],
+    [customTasks],
+  );
+
+  const allShopItems = useMemo(
+    () => [...SHOP, ...customShopItems],
+    [customShopItems],
+  );
+
+  const prayerStreak = useMemo(() => calcPrayerStreak(history), [history]);
+  const levelInfo = useMemo(() => calcLevel(totalEarned), [totalEarned]);
+
+  const derived: DerivedStats = useMemo(() => {
+    const totalSpent = purchases.reduce((sum, p) => sum + p.cost, 0);
+    const totalQuestsCompleted = history.reduce(
+      (sum, h) => sum + h.completed.length,
+      0,
+    );
+    const perfectDays = history.filter((h) => {
+      const allDefaults = DEFAULT_TASKS.every((t) =>
+        h.completed.includes(t.id),
+      );
+      return allDefaults;
+    }).length;
+    return {
+      totalEarned,
+      totalSpent,
+      prayerStreak,
+      perfectDays,
+      totalQuestsCompleted,
+      purchasesCount: purchases.length,
+      customTasksCount: customTasks.length,
+      level: levelInfo.level,
+    };
+  }, [
+    totalEarned,
+    purchases,
+    prayerStreak,
+    history,
+    customTasks,
+    levelInfo.level,
+  ]);
+
+  // Detect level-up
+  useEffect(() => {
+    const cur = levelInfo.level;
+    if (prevLevelRef.current === null) {
+      prevLevelRef.current = cur;
+      return;
+    }
+    if (cur > prevLevelRef.current) {
+      setLevelUpToast(cur);
+      SFX.perfect();
+      if (typeof navigator !== "undefined" && navigator.vibrate) {
+        navigator.vibrate([20, 40, 60]);
+      }
+      setTimeout(() => setLevelUpToast(null), 2800);
+    }
+    prevLevelRef.current = cur;
+  }, [levelInfo.level]);
+
+  // Detect newly unlocked achievements and show toast
+  useEffect(() => {
+    const newlyUnlocked = ACHIEVEMENTS.filter(
+      (a) => !state.unlockedAchievements.includes(a.id) && a.check(derived),
+    );
+    if (newlyUnlocked.length > 0) {
+      setState((s) => ({
+        ...s,
+        unlockedAchievements: [
+          ...s.unlockedAchievements,
+          ...newlyUnlocked.map((a) => a.id),
+        ],
+      }));
+      setAchievementToast(newlyUnlocked[0]);
+      setTimeout(() => setAchievementToast(null), 2600);
+      fx("achievement");
+    }
+  }, [derived, state.unlockedAchievements]);
+
+  function toggleTask(task: Task) {
+    const nowChecked = !checked[task.id];
+    setState((s) => ({
+      ...s,
+      checked: { ...s.checked, [task.id]: nowChecked },
+      balance: s.balance + (nowChecked ? task.points : -task.points),
+      totalEarned: s.totalEarned + (nowChecked ? task.points : -task.points),
+    }));
+    if (nowChecked) {
+      setFlash(task.id);
+      setTimeout(() => setFlash(null), 700);
+      fx("check");
+    } else {
+      fx("uncheck");
+    }
+  }
+
+  function buyItem(item: ShopItem) {
+    if (balance < item.cost) {
+      setShopFlash({ id: item.id, type: "deny" });
+      setTimeout(() => setShopFlash(null), 600);
+      fx("deny");
+      return;
+    }
+    setState((s) => ({
+      ...s,
+      balance: s.balance - item.cost,
+      purchases: [{ ...item, ts: Date.now() }, ...s.purchases.slice(0, 19)],
+    }));
+    setShopFlash({ id: item.id, type: "buy" });
+    setTimeout(() => setShopFlash(null), 700);
+    fx("buy");
+  }
+
+  function resetDay() {
+    const completed = Object.entries(checked)
+      .filter(([, v]) => v)
+      .map(([k]) => k);
+    const date = todayKey();
+    const isPerfectDay =
+      allTasks.length > 0 && allTasks.every((t) => completed.includes(t.id));
+    setState((s) => {
+      const newHistory = [{ date, completed }, ...s.history].slice(0, 365);
+      const bonus = isPerfectDay ? PERFECT_DAY_BONUS : 0;
+      return {
+        ...s,
+        checked: {},
+        history: newHistory,
+        balance: s.balance + bonus,
+        totalEarned: s.totalEarned + bonus,
+      };
+    });
+    if (isPerfectDay) {
+      setPerfectFlash(true);
+      setTimeout(() => setPerfectFlash(false), 1800);
+      fx("perfect");
+    }
+    setResetConfirm(false);
+  }
+
+  function addCustomTask() {
+    const label = newLabel.trim();
+    const points = parseInt(newPoints, 10);
+    if (!label || isNaN(points) || points <= 0) return;
+    const id = `custom_${Date.now()}`;
+    setState((s) => ({
+      ...s,
+      customTasks: [
+        ...s.customTasks,
+        {
+          id,
+          label,
+          points,
+          emoji: newEmoji,
+          category: newCategory,
+          custom: true,
+        },
+      ],
+    }));
+    setNewLabel("");
+    setNewPoints("25");
+    setNewEmoji("🏃");
+    setNewCategory("body");
+    setShowAddForm(false);
+  }
+
+  function deleteCustomTask(id: string) {
+    setState((s) => {
+      const wasChecked = !!s.checked[id];
+      const task = s.customTasks.find((t) => t.id === id);
+      const newChecked = { ...s.checked };
+      delete newChecked[id];
+      return {
+        ...s,
+        customTasks: s.customTasks.filter((t) => t.id !== id),
+        checked: newChecked,
+        balance: wasChecked && task ? s.balance - task.points : s.balance,
+      };
+    });
+  }
+
+  function addCustomShopItem() {
+    const label = newShopLabel.trim();
+    const cost = parseInt(newShopCost, 10);
+    if (!label || isNaN(cost) || cost <= 0) return;
+    const id = `cshop_${Date.now()}`;
+    setState((s) => ({
+      ...s,
+      customShopItems: [
+        ...s.customShopItems,
+        { id, label, cost, emoji: newShopEmoji },
+      ],
+    }));
+    setNewShopLabel("");
+    setNewShopCost("30");
+    setNewShopEmoji("🎁");
+    setShowAddShop(false);
+  }
+
+  function deleteCustomShopItem(id: string) {
+    setState((s) => ({
+      ...s,
+      customShopItems: s.customShopItems.filter((i) => i.id !== id),
+    }));
+  }
+
+  const completedCount = Object.values(checked).filter(Boolean).length;
+  const totalTasks = allTasks.length;
+  const progress = totalTasks ? (completedCount / totalTasks) * 100 : 0;
+
+  return (
+    <div
+      style={{
+        minHeight: "100vh",
+        background: "#0d0d14",
+        color: "#e8e8f0",
+        fontFamily: "'Segoe UI', system-ui, sans-serif",
+        padding: "0 0 80px 0",
+      }}
+    >
+      {/* Achievement unlock toast */}
+      {achievementToast && (
+        <div
+          style={{
+            position: "fixed",
+            top: 20,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 1001,
+            padding: "14px 22px 14px 16px",
+            background: "linear-gradient(135deg, #1a1a2e, #16213e)",
+            border: "1.5px solid #a78bfa",
+            color: "#e8e8f0",
+            borderRadius: 16,
+            boxShadow: "0 8px 28px #a78bfa55",
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            minWidth: 260,
+          }}
+        >
+          <span style={{ fontSize: 32 }}>{achievementToast.emoji}</span>
+          <div>
+            <div
+              style={{
+                fontSize: 10,
+                fontWeight: 800,
+                color: "#a78bfa",
+                letterSpacing: 2,
+              }}
+            >
+              ACHIEVEMENT UNLOCKED
+            </div>
+            <div style={{ fontSize: 15, fontWeight: 800, marginTop: 2 }}>
+              {achievementToast.title}
+            </div>
+            <div style={{ fontSize: 11, color: "#aaa", marginTop: 2 }}>
+              {achievementToast.desc}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Level-up toast */}
+      {levelUpToast !== null && (
+        <div
+          style={{
+            position: "fixed",
+            top: 20,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 1002,
+            padding: "16px 24px",
+            background: "linear-gradient(135deg, #4c1d95, #7c3aed, #a78bfa)",
+            border: "2px solid #c4b5fd",
+            color: "white",
+            borderRadius: 18,
+            boxShadow: "0 12px 40px #a78bfa90",
+            display: "flex",
+            alignItems: "center",
+            gap: 14,
+            minWidth: 240,
+            animation: "none",
+          }}
+        >
+          <span style={{ fontSize: 38 }}>⚔️</span>
+          <div>
+            <div
+              style={{
+                fontSize: 10,
+                fontWeight: 900,
+                color: "#e9d5ff",
+                letterSpacing: 3,
+              }}
+            >
+              LEVEL UP
+            </div>
+            <div
+              style={{
+                fontSize: 22,
+                fontWeight: 900,
+                marginTop: 2,
+                letterSpacing: -0.5,
+              }}
+            >
+              You reached LV {levelUpToast}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Perfect day celebration toast */}
+      {perfectFlash && (
+        <div
+          style={{
+            position: "fixed",
+            top: 20,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 1000,
+            padding: "14px 22px",
+            background: "linear-gradient(135deg, #34d399, #a78bfa)",
+            color: "#0d0d14",
+            borderRadius: 99,
+            fontWeight: 800,
+            fontSize: 14,
+            letterSpacing: 1,
+            boxShadow: "0 8px 28px #34d39955",
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+          }}
+        >
+          <span style={{ fontSize: 20 }}>🏆</span>
+          PERFECT DAY! +{PERFECT_DAY_BONUS} BONUS
+        </div>
+      )}
+
+      {/* Header */}
+      <div
+        style={{
+          background:
+            "linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%)",
+          padding: "28px 24px 20px",
+          borderBottom: "1px solid #ffffff15",
+        }}
+      >
+        <div style={{ maxWidth: 520, margin: "0 auto" }}>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "flex-start",
+            }}
+          >
+            <div>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: 11,
+                    letterSpacing: 2,
+                    color: "#a78bfa",
+                    fontWeight: 800,
+                    background: "#a78bfa20",
+                    border: "1px solid #a78bfa50",
+                    padding: "3px 9px",
+                    borderRadius: 99,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                  }}
+                >
+                  <span style={{ fontSize: 12 }}>⚔️</span>
+                  LV {levelInfo.level}
+                </div>
+                <button
+                  onClick={() => {
+                    const next = !soundOn;
+                    setSoundOn(next);
+                    if (next) {
+                      getAudioCtx();
+                      SFX.check();
+                    }
+                  }}
+                  title={soundOn ? "Mute sounds" : "Enable sounds"}
+                  style={{
+                    background: soundOn ? "#a78bfa20" : "transparent",
+                    border: `1px solid ${soundOn ? "#a78bfa50" : "#ffffff15"}`,
+                    color: soundOn ? "#a78bfa" : "#666",
+                    width: 24,
+                    height: 22,
+                    borderRadius: 6,
+                    cursor: "pointer",
+                    fontSize: 11,
+                    lineHeight: 1,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    padding: 0,
+                  }}
+                >
+                  {soundOn ? "🔊" : "🔇"}
+                </button>
+              </div>
+              <div style={{ fontSize: 28, fontWeight: 800, letterSpacing: -1 }}>
+                Daily Quest
+              </div>
+            </div>
+            <div style={{ textAlign: "right" }}>
+              <div
+                style={{
+                  fontSize: 11,
+                  color: "#888",
+                  letterSpacing: 1,
+                  marginBottom: 2,
+                }}
+              >
+                BALANCE
+              </div>
+              <div
+                style={{
+                  fontSize: 32,
+                  fontWeight: 900,
+                  color:
+                    balance >= 100
+                      ? "#34d399"
+                      : balance >= 50
+                        ? "#f59e0b"
+                        : "#e8e8f0",
+                  letterSpacing: -1,
+                }}
+              >
+                {balance}{" "}
+                <span style={{ fontSize: 16, color: "#a78bfa" }}>pts</span>
+              </div>
+              <div style={{ fontSize: 11, color: "#555" }}>
+                All-time: {totalEarned} earned
+              </div>
+            </div>
+          </div>
+
+          {/* Streak chip */}
+          {prayerStreak > 0 && (
+            <div
+              style={{
+                marginTop: 14,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "6px 12px",
+                background: "#f59e0b18",
+                border: "1px solid #f59e0b40",
+                borderRadius: 99,
+                fontSize: 12,
+                fontWeight: 700,
+                color: "#f59e0b",
+              }}
+            >
+              <span style={{ fontSize: 14 }}>🔥</span>
+              {prayerStreak}-day prayer streak
+            </div>
+          )}
+
+          {/* XP progress bar */}
+          <div style={{ marginTop: 16 }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                marginBottom: 6,
+                fontSize: 11,
+                color: "#888",
+                letterSpacing: 1,
+              }}
+            >
+              <span>
+                <span style={{ color: "#a78bfa", fontWeight: 700 }}>
+                  LV {levelInfo.level}
+                </span>{" "}
+                · {levelInfo.intoLevel} / {levelInfo.needed} XP
+              </span>
+              <span style={{ color: "#666" }}>
+                next: LV {levelInfo.level + 1}
+              </span>
+            </div>
+            <div
+              style={{
+                height: 8,
+                background: "#ffffff10",
+                borderRadius: 99,
+                overflow: "hidden",
+                border: "1px solid #a78bfa20",
+              }}
+            >
+              <div
+                style={{
+                  height: "100%",
+                  width: `${Math.min(100, (levelInfo.intoLevel / levelInfo.needed) * 100)}%`,
+                  background:
+                    "linear-gradient(90deg, #a78bfa, #c4b5fd, #a78bfa)",
+                  backgroundSize: "200% 100%",
+                  borderRadius: 99,
+                  transition: "width 0.5s cubic-bezier(.4,0,.2,1)",
+                  boxShadow: "0 0 12px #a78bfa60",
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Quest progress bar */}
+          <div style={{ marginTop: 12 }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                marginBottom: 6,
+                fontSize: 11,
+                color: "#888",
+                letterSpacing: 1,
+              }}
+            >
+              <span>
+                {completedCount}/{totalTasks} quests done
+              </span>
+              <span>{Math.round(progress)}%</span>
+            </div>
+            <div
+              style={{
+                height: 6,
+                background: "#ffffff10",
+                borderRadius: 99,
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  height: "100%",
+                  width: `${progress}%`,
+                  background: "linear-gradient(90deg, #a78bfa, #34d399)",
+                  borderRadius: 99,
+                  transition: "width 0.4s cubic-bezier(.4,0,.2,1)",
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div
+        style={{
+          maxWidth: 520,
+          margin: "0 auto",
+          display: "flex",
+          gap: 2,
+          padding: "12px 16px 0",
+        }}
+      >
+        {(["tasks", "shop", "awards", "log"] as Tab[]).map((t) => (
+          <button
+            key={t}
+            onClick={() => setTab(t)}
+            style={{
+              flex: 1,
+              padding: "10px 0",
+              border: "none",
+              cursor: "pointer",
+              borderRadius: 10,
+              background: tab === t ? "#1e1e35" : "transparent",
+              color: tab === t ? "#a78bfa" : "#555",
+              fontWeight: tab === t ? 700 : 500,
+              fontSize: 12,
+              letterSpacing: 1,
+              textTransform: "uppercase",
+              transition: "all 0.2s",
+            }}
+          >
+            {t === "tasks"
+              ? "⚔️ Quests"
+              : t === "shop"
+                ? "🛍 Shop"
+                : t === "awards"
+                  ? "🏅 Awards"
+                  : "📜 Log"}
+          </button>
+        ))}
+      </div>
+
+      {/* Content */}
+      <div
+        style={{
+          maxWidth: 520,
+          margin: "0 auto",
+          padding: "12px 16px",
+        }}
+      >
+        {/* TASKS TAB */}
+        {tab === "tasks" && (
+          <div>
+            {(["spirit", "grind", "body", "mind"] as Category[]).map((cat) => {
+              const catTasks = allTasks.filter((t) => t.category === cat);
+              if (catTasks.length === 0) return null;
+              return (
+                <div key={cat} style={{ marginBottom: 20 }}>
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      letterSpacing: 2,
+                      color: CATEGORY_COLORS[cat],
+                      marginBottom: 8,
+                      paddingLeft: 4,
+                    }}
+                  >
+                    {CATEGORY_LABELS[cat]}
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                    }}
+                  >
+                    {catTasks.map((task) => {
+                      const done = !!checked[task.id];
+                      const isFlashing = flash === task.id;
+                      const rowInner = (
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 14,
+                            padding: "14px 16px",
+                            background: done ? "#1a2a1a" : "#13131f",
+                            border: `1px solid ${
+                              done ? CATEGORY_COLORS[cat] + "40" : "#ffffff08"
+                            }`,
+                            borderRadius: 12,
+                            transform: isFlashing ? "scale(0.98)" : "scale(1)",
+                            transition: "all 0.15s",
+                            userSelect: "none",
+                          }}
+                        >
+                          <div
+                            onClick={() => toggleTask(task)}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 14,
+                              flex: 1,
+                              cursor: "pointer",
+                              minWidth: 0,
+                            }}
+                          >
+                            {/* Checkbox */}
+                            <div
+                              style={{
+                                width: 22,
+                                height: 22,
+                                borderRadius: 6,
+                                border: `2px solid ${
+                                  done ? CATEGORY_COLORS[cat] : "#333"
+                                }`,
+                                background: done
+                                  ? CATEGORY_COLORS[cat]
+                                  : "transparent",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                flexShrink: 0,
+                                transition: "all 0.15s",
+                              }}
+                            >
+                              {done && (
+                                <span
+                                  style={{
+                                    fontSize: 12,
+                                    color: "#0d0d14",
+                                    fontWeight: 900,
+                                  }}
+                                >
+                                  ✓
+                                </span>
+                              )}
+                            </div>
+                            <span style={{ fontSize: 18 }}>{task.emoji}</span>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div
+                                style={{
+                                  fontSize: 14,
+                                  fontWeight: 600,
+                                  color: done ? "#ffffff88" : "#e8e8f0",
+                                  textDecoration: done
+                                    ? "line-through"
+                                    : "none",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {task.label}
+                              </div>
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 13,
+                                fontWeight: 800,
+                                color: done
+                                  ? CATEGORY_COLORS[cat]
+                                  : "#ffffff40",
+                                background: done
+                                  ? CATEGORY_COLORS[cat] + "20"
+                                  : "#ffffff08",
+                                padding: "3px 10px",
+                                borderRadius: 99,
+                                flexShrink: 0,
+                              }}
+                            >
+                              +{task.points}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                      return (
+                        <SwipeableRow
+                          key={task.id}
+                          enabled={!!task.custom}
+                          onDelete={() => deleteCustomTask(task.id)}
+                        >
+                          {rowInner}
+                        </SwipeableRow>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Add custom quest */}
+            <div style={{ marginTop: 8, marginBottom: 28 }}>
+              {!showAddForm ? (
+                <button
+                  onClick={() => setShowAddForm(true)}
+                  style={{
+                    width: "100%",
+                    padding: "14px",
+                    background: "transparent",
+                    border: "1.5px dashed #a78bfa50",
+                    borderRadius: 12,
+                    color: "#a78bfa",
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    letterSpacing: 1,
+                    transition: "all 0.15s",
+                  }}
+                >
+                  + ADD CUSTOM QUEST
+                </button>
+              ) : (
+                <div
+                  style={{
+                    background: "#13131f",
+                    border: "1px solid #a78bfa40",
+                    borderRadius: 12,
+                    padding: 16,
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      letterSpacing: 2,
+                      color: "#a78bfa",
+                      marginBottom: 12,
+                    }}
+                  >
+                    NEW QUEST
+                  </div>
+
+                  {/* Label */}
+                  <input
+                    autoFocus
+                    placeholder="e.g. Run 5km"
+                    value={newLabel}
+                    onChange={(e) => setNewLabel(e.target.value)}
+                    style={{
+                      width: "100%",
+                      padding: "12px 14px",
+                      background: "#0d0d14",
+                      border: "1px solid #ffffff10",
+                      borderRadius: 10,
+                      color: "#e8e8f0",
+                      fontSize: 14,
+                      outline: "none",
+                      marginBottom: 10,
+                      fontFamily: "inherit",
+                    }}
+                  />
+
+                  {/* Points + Category */}
+                  <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+                    <div style={{ flex: 1 }}>
+                      <div
+                        style={{
+                          fontSize: 10,
+                          color: "#666",
+                          letterSpacing: 1,
+                          marginBottom: 4,
+                          paddingLeft: 4,
+                        }}
+                      >
+                        POINTS
+                      </div>
+                      <input
+                        type="number"
+                        min={1}
+                        value={newPoints}
+                        onChange={(e) => setNewPoints(e.target.value)}
+                        style={{
+                          width: "100%",
+                          padding: "10px 12px",
+                          background: "#0d0d14",
+                          border: "1px solid #ffffff10",
+                          borderRadius: 10,
+                          color: "#e8e8f0",
+                          fontSize: 14,
+                          fontWeight: 700,
+                          outline: "none",
+                          fontFamily: "inherit",
+                        }}
+                      />
+                    </div>
+                    <div style={{ flex: 1.4 }}>
+                      <div
+                        style={{
+                          fontSize: 10,
+                          color: "#666",
+                          letterSpacing: 1,
+                          marginBottom: 4,
+                          paddingLeft: 4,
+                        }}
+                      >
+                        CATEGORY
+                      </div>
+                      <div style={{ display: "flex", gap: 4 }}>
+                        {(
+                          ["spirit", "grind", "body", "mind"] as Category[]
+                        ).map((c) => (
+                          <button
+                            key={c}
+                            onClick={() => setNewCategory(c)}
+                            style={{
+                              flex: 1,
+                              padding: "10px 0",
+                              background:
+                                newCategory === c
+                                  ? CATEGORY_COLORS[c] + "25"
+                                  : "#0d0d14",
+                              border: `1px solid ${
+                                newCategory === c
+                                  ? CATEGORY_COLORS[c]
+                                  : "#ffffff10"
+                              }`,
+                              borderRadius: 8,
+                              color:
+                                newCategory === c ? CATEGORY_COLORS[c] : "#666",
+                              cursor: "pointer",
+                              fontSize: 11,
+                              fontWeight: 700,
+                              textTransform: "uppercase",
+                              letterSpacing: 1,
+                            }}
+                          >
+                            {c.slice(0, 3)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Emoji */}
+                  <div
+                    style={{
+                      fontSize: 10,
+                      color: "#666",
+                      letterSpacing: 1,
+                      marginBottom: 6,
+                      paddingLeft: 4,
+                    }}
+                  >
+                    ICON
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: 6,
+                      marginBottom: 14,
+                    }}
+                  >
+                    {EMOJI_CHOICES.map((e) => (
+                      <button
+                        key={e}
+                        onClick={() => setNewEmoji(e)}
+                        style={{
+                          width: 36,
+                          height: 36,
+                          background: newEmoji === e ? "#a78bfa25" : "#0d0d14",
+                          border: `1px solid ${
+                            newEmoji === e ? "#a78bfa" : "#ffffff10"
+                          }`,
+                          borderRadius: 8,
+                          fontSize: 18,
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          padding: 0,
+                        }}
+                      >
+                        {e}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Actions */}
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      onClick={addCustomTask}
+                      disabled={!newLabel.trim() || !parseInt(newPoints, 10)}
+                      style={{
+                        flex: 1,
+                        padding: "12px",
+                        borderRadius: 10,
+                        background:
+                          !newLabel.trim() || !parseInt(newPoints, 10)
+                            ? "#a78bfa20"
+                            : "#a78bfa",
+                        border: "none",
+                        color:
+                          !newLabel.trim() || !parseInt(newPoints, 10)
+                            ? "#a78bfa60"
+                            : "#0d0d14",
+                        fontWeight: 800,
+                        cursor:
+                          !newLabel.trim() || !parseInt(newPoints, 10)
+                            ? "not-allowed"
+                            : "pointer",
+                        fontSize: 13,
+                        letterSpacing: 1,
+                      }}
+                    >
+                      ADD QUEST
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowAddForm(false);
+                        setNewLabel("");
+                      }}
+                      style={{
+                        padding: "12px 16px",
+                        borderRadius: 10,
+                        background: "transparent",
+                        border: "1px solid #333",
+                        color: "#666",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        fontSize: 13,
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Perfect day pill */}
+            {completedCount === totalTasks && totalTasks > 0 && (
+              <div
+                style={{
+                  marginBottom: 10,
+                  padding: "10px 14px",
+                  background: "linear-gradient(135deg, #34d39920, #a78bfa20)",
+                  border: "1px solid #34d39960",
+                  borderRadius: 12,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                }}
+              >
+                <span style={{ fontSize: 20 }}>🏆</span>
+                <div style={{ flex: 1 }}>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 800,
+                      color: "#34d399",
+                      letterSpacing: 1,
+                    }}
+                  >
+                    PERFECT DAY READY
+                  </div>
+                  <div style={{ fontSize: 11, color: "#aaa", marginTop: 2 }}>
+                    End the day to claim a +{PERFECT_DAY_BONUS} bonus
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Reset Button */}
+            <div>
+              {!resetConfirm ? (
+                <button
+                  onClick={() => setResetConfirm(true)}
+                  style={{
+                    width: "100%",
+                    padding: "14px",
+                    background: "#1a1a2e",
+                    border: "1px solid #333",
+                    borderRadius: 12,
+                    color: "#666",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    letterSpacing: 1,
+                  }}
+                >
+                  🌙 End Day & Reset Quests
+                </button>
+              ) : (
+                <div
+                  style={{
+                    background: "#1a1a2e",
+                    border: "1px solid #f59e0b40",
+                    borderRadius: 12,
+                    padding: 16,
+                    textAlign: "center",
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: 14,
+                      color: "#f59e0b",
+                      marginBottom: 12,
+                    }}
+                  >
+                    Reset all quests? Your balance & streak stay safe.
+                  </div>
+                  <div style={{ display: "flex", gap: 10 }}>
+                    <button
+                      onClick={resetDay}
+                      style={{
+                        flex: 1,
+                        padding: "10px",
+                        borderRadius: 10,
+                        background: "#f59e0b20",
+                        border: "1px solid #f59e0b60",
+                        color: "#f59e0b",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        fontSize: 13,
+                      }}
+                    >
+                      Yes, new day ☀️
+                    </button>
+                    <button
+                      onClick={() => setResetConfirm(false)}
+                      style={{
+                        flex: 1,
+                        padding: "10px",
+                        borderRadius: 10,
+                        background: "transparent",
+                        border: "1px solid #333",
+                        color: "#666",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        fontSize: 13,
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* SHOP TAB */}
+        {tab === "shop" && (
+          <div>
+            <div
+              style={{
+                background: "#13131f",
+                border: "1px solid #a78bfa30",
+                borderRadius: 12,
+                padding: "12px 16px",
+                marginBottom: 20,
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+              }}
+            >
+              <span style={{ fontSize: 22 }}>💰</span>
+              <div>
+                <div
+                  style={{
+                    fontSize: 11,
+                    color: "#666",
+                    letterSpacing: 1,
+                  }}
+                >
+                  AVAILABLE TO SPEND
+                </div>
+                <div
+                  style={{
+                    fontSize: 24,
+                    fontWeight: 900,
+                    color: "#a78bfa",
+                  }}
+                >
+                  {balance} credits
+                </div>
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+              }}
+            >
+              {allShopItems.map((item) => {
+                const canAfford = balance >= item.cost;
+                const sf = shopFlash?.id === item.id;
+                const isDeny = sf && shopFlash?.type === "deny";
+                const isBuy = sf && shopFlash?.type === "buy";
+                const isCustom = item.id.startsWith("cshop_");
+                const rowInner = (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      padding: "14px 16px",
+                      background: isBuy
+                        ? "#1a2a1a"
+                        : isDeny
+                          ? "#2a1a1a"
+                          : "#13131f",
+                      border: `1px solid ${
+                        isBuy
+                          ? "#34d39940"
+                          : isDeny
+                            ? "#ef444440"
+                            : canAfford
+                              ? "#a78bfa30"
+                              : "#ffffff08"
+                      }`,
+                      borderRadius: 12,
+                      opacity: canAfford ? 1 : 0.5,
+                      transform: sf ? "scale(0.98)" : "scale(1)",
+                      transition: "all 0.15s",
+                      userSelect: "none",
+                    }}
+                  >
+                    <div
+                      onClick={() => buyItem(item)}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 14,
+                        flex: 1,
+                        cursor: canAfford ? "pointer" : "not-allowed",
+                        minWidth: 0,
+                      }}
+                    >
+                      <span style={{ fontSize: 22 }}>{item.emoji}</span>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontSize: 14,
+                            fontWeight: 600,
+                            color: canAfford ? "#e8e8f0" : "#ffffff60",
+                          }}
+                        >
+                          {item.label}
+                        </div>
+                        {!canAfford && (
+                          <div
+                            style={{
+                              fontSize: 11,
+                              color: "#666",
+                              marginTop: 2,
+                            }}
+                          >
+                            Need {item.cost - balance} more
+                          </div>
+                        )}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 800,
+                          color: canAfford ? "#a78bfa" : "#ffffff40",
+                          background: canAfford ? "#a78bfa20" : "#ffffff08",
+                          padding: "5px 12px",
+                          borderRadius: 99,
+                          flexShrink: 0,
+                        }}
+                      >
+                        −{item.cost}
+                      </div>
+                    </div>
+                  </div>
+                );
+                return (
+                  <SwipeableRow
+                    key={item.id}
+                    enabled={isCustom}
+                    onDelete={() => deleteCustomShopItem(item.id)}
+                  >
+                    {rowInner}
+                  </SwipeableRow>
+                );
+              })}
+            </div>
+
+            {/* Add custom reward */}
+            <div style={{ marginTop: 14, marginBottom: 8 }}>
+              {!showAddShop ? (
+                <button
+                  onClick={() => setShowAddShop(true)}
+                  style={{
+                    width: "100%",
+                    padding: "14px",
+                    background: "transparent",
+                    border: "1.5px dashed #a78bfa50",
+                    borderRadius: 12,
+                    color: "#a78bfa",
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    letterSpacing: 1,
+                    transition: "all 0.15s",
+                  }}
+                >
+                  + ADD CUSTOM REWARD
+                </button>
+              ) : (
+                <div
+                  style={{
+                    background: "#13131f",
+                    border: "1px solid #a78bfa40",
+                    borderRadius: 12,
+                    padding: 16,
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      letterSpacing: 2,
+                      color: "#a78bfa",
+                      marginBottom: 12,
+                    }}
+                  >
+                    NEW REWARD
+                  </div>
+
+                  <input
+                    autoFocus
+                    placeholder="e.g. Order Pizza"
+                    value={newShopLabel}
+                    onChange={(e) => setNewShopLabel(e.target.value)}
+                    style={{
+                      width: "100%",
+                      padding: "12px 14px",
+                      background: "#0d0d14",
+                      border: "1px solid #ffffff10",
+                      borderRadius: 10,
+                      color: "#e8e8f0",
+                      fontSize: 14,
+                      outline: "none",
+                      marginBottom: 10,
+                      boxSizing: "border-box",
+                    }}
+                  />
+
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      marginBottom: 12,
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: 12,
+                        color: "#888",
+                        fontWeight: 600,
+                      }}
+                    >
+                      Cost:
+                    </div>
+                    <input
+                      type="number"
+                      min="1"
+                      value={newShopCost}
+                      onChange={(e) => setNewShopCost(e.target.value)}
+                      style={{
+                        width: 80,
+                        padding: "10px 12px",
+                        background: "#0d0d14",
+                        border: "1px solid #ffffff10",
+                        borderRadius: 10,
+                        color: "#a78bfa",
+                        fontSize: 14,
+                        fontWeight: 700,
+                        outline: "none",
+                        textAlign: "center",
+                      }}
+                    />
+                    <div style={{ fontSize: 12, color: "#666" }}>credits</div>
+                  </div>
+
+                  <div
+                    style={{
+                      fontSize: 11,
+                      color: "#666",
+                      marginBottom: 8,
+                      letterSpacing: 1,
+                    }}
+                  >
+                    EMOJI
+                  </div>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(10, 1fr)",
+                      gap: 6,
+                      marginBottom: 14,
+                    }}
+                  >
+                    {[
+                      "🎁",
+                      "🍕",
+                      "🍦",
+                      "🍩",
+                      "🍪",
+                      "🧋",
+                      "🥤",
+                      "🎬",
+                      "🎧",
+                      "🎮",
+                      "🛒",
+                      "💸",
+                      "🛍",
+                      "🎟",
+                      "🏆",
+                      "💆",
+                      "🚗",
+                      "✈️",
+                      "🏝",
+                      "🎉",
+                    ].map((em) => (
+                      <button
+                        key={em}
+                        onClick={() => setNewShopEmoji(em)}
+                        style={{
+                          padding: "8px 0",
+                          background:
+                            newShopEmoji === em ? "#a78bfa30" : "#0d0d14",
+                          border: `1px solid ${
+                            newShopEmoji === em ? "#a78bfa" : "#ffffff10"
+                          }`,
+                          borderRadius: 8,
+                          fontSize: 16,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      onClick={addCustomShopItem}
+                      disabled={
+                        !newShopLabel.trim() ||
+                        isNaN(parseInt(newShopCost, 10)) ||
+                        parseInt(newShopCost, 10) <= 0
+                      }
+                      style={{
+                        flex: 1,
+                        padding: "10px",
+                        borderRadius: 10,
+                        background: "#a78bfa",
+                        border: "none",
+                        color: "#0d0d14",
+                        fontWeight: 800,
+                        cursor: "pointer",
+                        fontSize: 13,
+                        letterSpacing: 1,
+                        opacity:
+                          !newShopLabel.trim() ||
+                          isNaN(parseInt(newShopCost, 10)) ||
+                          parseInt(newShopCost, 10) <= 0
+                            ? 0.4
+                            : 1,
+                      }}
+                    >
+                      ADD
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowAddShop(false);
+                        setNewShopLabel("");
+                        setNewShopCost("30");
+                        setNewShopEmoji("🎁");
+                      }}
+                      style={{
+                        flex: 1,
+                        padding: "10px",
+                        borderRadius: 10,
+                        background: "transparent",
+                        border: "1px solid #333",
+                        color: "#666",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        fontSize: 13,
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* AWARDS TAB */}
+        {tab === "awards" && (
+          <div>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr 1fr",
+                gap: 8,
+                marginBottom: 18,
+              }}
+            >
+              <div
+                style={{
+                  background: "#13131f",
+                  border: "1px solid #ffffff10",
+                  borderRadius: 12,
+                  padding: 12,
+                  textAlign: "center",
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: 22,
+                    fontWeight: 900,
+                    color: "#a78bfa",
+                  }}
+                >
+                  {state.unlockedAchievements.length}
+                </div>
+                <div
+                  style={{
+                    fontSize: 10,
+                    color: "#666",
+                    letterSpacing: 1,
+                    marginTop: 2,
+                  }}
+                >
+                  UNLOCKED
+                </div>
+              </div>
+              <div
+                style={{
+                  background: "#13131f",
+                  border: "1px solid #ffffff10",
+                  borderRadius: 12,
+                  padding: 12,
+                  textAlign: "center",
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: 22,
+                    fontWeight: 900,
+                    color: "#34d399",
+                  }}
+                >
+                  {derived.perfectDays}
+                </div>
+                <div
+                  style={{
+                    fontSize: 10,
+                    color: "#666",
+                    letterSpacing: 1,
+                    marginTop: 2,
+                  }}
+                >
+                  PERFECT DAYS
+                </div>
+              </div>
+              <div
+                style={{
+                  background: "#13131f",
+                  border: "1px solid #ffffff10",
+                  borderRadius: 12,
+                  padding: 12,
+                  textAlign: "center",
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: 22,
+                    fontWeight: 900,
+                    color: "#f59e0b",
+                  }}
+                >
+                  {derived.totalQuestsCompleted}
+                </div>
+                <div
+                  style={{
+                    fontSize: 10,
+                    color: "#666",
+                    letterSpacing: 1,
+                    marginTop: 2,
+                  }}
+                >
+                  QUESTS DONE
+                </div>
+              </div>
+            </div>
+
+            {(() => {
+              const DAY_LABELS = ["S", "M", "T", "W", "T", "F", "S"];
+              const todayStr = new Date().toISOString().slice(0, 10);
+              const todayCount = Object.values(checked).filter(Boolean).length;
+              const days: {
+                date: string;
+                label: string;
+                count: number;
+                isToday: boolean;
+              }[] = [];
+              for (let i = 6; i >= 0; i--) {
+                const d = new Date();
+                d.setDate(d.getDate() - i);
+                const ds = d.toISOString().slice(0, 10);
+                const isToday = ds === todayStr;
+                let count = 0;
+                if (isToday) {
+                  count = todayCount;
+                } else {
+                  const rec = history.find((h) => h.date === ds);
+                  count = rec ? rec.completed.length : 0;
+                }
+                days.push({
+                  date: ds,
+                  label: DAY_LABELS[d.getDay()],
+                  count,
+                  isToday,
+                });
+              }
+              const maxCount = Math.max(1, ...days.map((d) => d.count));
+              return (
+                <div
+                  style={{
+                    background: "#13131f",
+                    border: "1px solid #ffffff10",
+                    borderRadius: 12,
+                    padding: "14px 14px 12px",
+                    marginBottom: 18,
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: 11,
+                      color: "#666",
+                      letterSpacing: 2,
+                      marginBottom: 12,
+                    }}
+                  >
+                    LAST 7 DAYS
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-end",
+                      justifyContent: "space-between",
+                      gap: 6,
+                      height: 90,
+                    }}
+                  >
+                    {days.map((d, i) => {
+                      const ratio = d.count / maxCount;
+                      const barH = Math.max(d.count > 0 ? 6 : 2, ratio * 70);
+                      return (
+                        <div
+                          key={i}
+                          style={{
+                            flex: 1,
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "flex-end",
+                            height: "100%",
+                            gap: 4,
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              color: d.count > 0 ? "#e8e8f0" : "#444",
+                              minHeight: 12,
+                            }}
+                          >
+                            {d.count > 0 ? d.count : ""}
+                          </div>
+                          <div
+                            style={{
+                              width: "100%",
+                              height: barH,
+                              borderRadius: 6,
+                              background: d.isToday
+                                ? "linear-gradient(180deg, #a78bfa, #7c3aed)"
+                                : d.count > 0
+                                  ? "linear-gradient(180deg, #a78bfa90, #a78bfa50)"
+                                  : "#ffffff08",
+                              transition: "height 0.3s",
+                            }}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: 6,
+                      marginTop: 6,
+                    }}
+                  >
+                    {days.map((d, i) => (
+                      <div
+                        key={i}
+                        style={{
+                          flex: 1,
+                          textAlign: "center",
+                          fontSize: 10,
+                          fontWeight: d.isToday ? 800 : 500,
+                          color: d.isToday ? "#a78bfa" : "#666",
+                          letterSpacing: 0.5,
+                        }}
+                      >
+                        {d.label}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div
+              style={{
+                fontSize: 11,
+                color: "#666",
+                letterSpacing: 2,
+                marginBottom: 12,
+                paddingLeft: 4,
+              }}
+            >
+              ACHIEVEMENTS ({state.unlockedAchievements.length}/
+              {ACHIEVEMENTS.length})
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: 10,
+              }}
+            >
+              {ACHIEVEMENTS.map((a) => {
+                const unlocked = state.unlockedAchievements.includes(a.id);
+                return (
+                  <div
+                    key={a.id}
+                    style={{
+                      background: unlocked
+                        ? "linear-gradient(135deg, #1a2a1a, #1a1a2e)"
+                        : "#13131f",
+                      border: `1px solid ${
+                        unlocked ? "#a78bfa50" : "#ffffff08"
+                      }`,
+                      borderRadius: 12,
+                      padding: 14,
+                      textAlign: "center",
+                      opacity: unlocked ? 1 : 0.45,
+                      transition: "all 0.2s",
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: 32,
+                        marginBottom: 6,
+                        filter: unlocked ? "none" : "grayscale(1)",
+                      }}
+                    >
+                      {unlocked ? a.emoji : "🔒"}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 800,
+                        color: unlocked ? "#e8e8f0" : "#888",
+                        marginBottom: 4,
+                      }}
+                    >
+                      {a.title}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 11,
+                        color: "#666",
+                        lineHeight: 1.3,
+                      }}
+                    >
+                      {a.desc}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* LOG TAB */}
+        {tab === "log" && (
+          <div>
+            <div
+              style={{
+                fontSize: 11,
+                color: "#666",
+                letterSpacing: 2,
+                marginBottom: 14,
+                paddingLeft: 4,
+              }}
+            >
+              RECENT PURCHASES
+            </div>
+            {purchases.length === 0 ? (
+              <div
+                style={{
+                  background: "#13131f",
+                  border: "1px dashed #ffffff15",
+                  borderRadius: 12,
+                  padding: 40,
+                  textAlign: "center",
+                  color: "#555",
+                  fontSize: 13,
+                }}
+              >
+                <div style={{ fontSize: 32, marginBottom: 8 }}>🎁</div>
+                No purchases yet.
+                <div style={{ marginTop: 4, fontSize: 11 }}>
+                  Earn points and treat yourself!
+                </div>
+              </div>
+            ) : (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                {purchases.map((p, i) => (
+                  <div
+                    key={i}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 12,
+                      padding: "12px 14px",
+                      background: "#13131f",
+                      border: "1px solid #ffffff08",
+                      borderRadius: 10,
+                    }}
+                  >
+                    <span style={{ fontSize: 20 }}>{p.emoji}</span>
+                    <div style={{ flex: 1 }}>
+                      <div
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 600,
+                          color: "#e8e8f0",
+                        }}
+                      >
+                        {p.label}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: "#555",
+                          marginTop: 1,
+                        }}
+                      >
+                        {new Date(p.ts).toLocaleString(undefined, {
+                          month: "short",
+                          day: "numeric",
+                          hour: "numeric",
+                          minute: "2-digit",
+                        })}
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: "#ef4444",
+                        background: "#ef444415",
+                        padding: "3px 10px",
+                        borderRadius: 99,
+                      }}
+                    >
+                      −{p.cost}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
